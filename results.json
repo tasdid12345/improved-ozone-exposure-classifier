@@ -1,0 +1,31 @@
+{
+  "question": "Can a class-balanced, CV-tuned LightGBM classifier beat a standard random forest at flagging ozone-exceedance days on the Ozone Level Detection (8hr) dataset?",
+  "method": "Stratified 75/25 split (fixed seed); median imputation and standardisation fit on training data; baseline = default random forest; improved = class-balanced LightGBM with cross-validated grid search and CV-chosen decision threshold; same split and preprocessing for both; model seeds 42-44.",
+  "dataset": {
+    "name": "Ozone Level Detection (8hr, UCI id 172)",
+    "source_url": "https://archive.ics.uci.edu/dataset/172",
+    "n_rows": 5070,
+    "n_train": 3802,
+    "n_test": 1268,
+    "same_as_paper": false,
+    "baseline_is_papers_method": false
+  },
+  "metric_name": "F1 on positive (exceedance) class",
+  "higher_is_better": true,
+  "baseline": "Random forest classifier, default settings, class_weight=None.",
+  "improved": "Class-balanced LightGBM (class_weight='balanced') with 5-fold CV grid search over learning rate, num_leaves and L2 regularisation (scored by F1), plus a decision threshold chosen by maximising F1 on out-of-fold training predictions.",
+  "metrics": {
+    "baseline_score": 0.5925925925925926,
+    "improved_score": 0.5724905517812449,
+    "improvement": -0.0201020408113477,
+    "baseline_score_std": 0.0,
+    "improved_score_std": 0.00882571659003085,
+    "baseline_f1": 0.5925925925925926,
+    "improved_f1": 0.5724905517812449,
+    "baseline_roc_auc": 0.9219127006744561,
+    "improved_roc_auc": 0.953441151325164,
+    "baseline_fpr": 0.01487603305785124,
+    "improved_fpr": 0.02975206611570248
+  },
+  "notes": "Stand-in dataset: the ozone 8-hour peak data is not the plant electrical-signal data of the motivating paper, and the paper's own model is not used. The data is loaded from OpenML (ID 1487) when reachable, otherwise from the UCI repository copy of the same dataset (ID 172) via ucimlrepo; the cached files in data/ are reused on later runs. Only model seeds vary; the train/test split is fixed. Test positives are few and the class imbalance is severe, so test F1 is noisy; the std over seeds reflects model randomness only, not split variance. The threshold is tuned on training CV data only, never on the test set."
+}
