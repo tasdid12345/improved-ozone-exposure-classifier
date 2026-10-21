@@ -1,17 +1,32 @@
-# Improved ozone exposure classifier
+# Ozone level detection: random forest vs class-balanced LightGBM
 
-Question: can a class-balanced, CV-tuned LightGBM classifier beat a standard random forest at flagging ozone-exceedance days on the OpenML ozone-level-8hr dataset (ID 1487)?
+Question: can a class-balanced, cross-validation-tuned LightGBM classifier beat a standard
+random forest at flagging ozone-exceedance days?
 
-Run:
+## Running
 
-    pip install -r requirements.txt
-    python analysis.py
+```
+pip install -r requirements.txt
+python analysis.py
+```
 
-The script writes `results.json` and `figures/f1_comparison.png`.
+The script first tries OpenML (ID 1487). If openml.org is unreachable it falls back to the
+UCI copy of the same 8-hour ozone dataset (ID 172) through `ucimlrepo`. Once OpenML has been
+downloaded successfully, the files in `data/` are reused on later runs.
 
-Method: stratified 75/25 split with seed 42; median imputation and standardisation are fit on training data only. The baseline is a default random forest. The improved model is a class-balanced LightGBM with a 5-fold CV grid search (scored by F1) and a decision threshold chosen on out-of-fold training predictions. Results are averaged over model seeds 42-44.
+## Outputs
 
-Data: the OpenML ARFF file and its metadata are downloaded on the first run and cached in `data/`. Later runs reuse the cache and do not need network access.
+- `results.json`: metrics for the baseline and improved models (mean over model seeds 42-44),
+  including the data source actually used.
+- `figures/f1_comparison.png`: bar chart of test F1 with std error bars.
+
+## Method
+
+- Fixed stratified 75/25 train/test split (seed 42).
+- Baseline: default random forest, no class weighting, threshold 0.5.
+- Improved: class-balanced LightGBM, 5-fold CV grid search on the training set (F1), with a
+  decision threshold chosen on out-of-fold training predictions.
+- The test set is used only for the final evaluation.
 
 ## Reference
 
