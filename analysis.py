@@ -3,7 +3,6 @@ on the OpenML 'ozone-level-8hr' dataset (ID 1487). Writes results.json and figur
 import json
 import os
 import sys
-import tempfile
 import time
 
 import matplotlib
@@ -26,11 +25,14 @@ SEEDS = [42, 43, 44]          # model seeds; the data split always uses SEED
 DATA_ID = 1487
 META_URL = f"https://www.openml.org/api/v1/json/data/{DATA_ID}"
 SOURCE_URL = f"https://www.openml.org/d/{DATA_ID}"
-TIMEOUT = 60
+TIMEOUT = 30
+CACHE_DIR = "data"            # local copy of the OpenML files; reused on later runs
+CACHE_ARFF = os.path.join(CACHE_DIR, f"openml_{DATA_ID}.arff")
+CACHE_META = os.path.join(CACHE_DIR, f"openml_{DATA_ID}_meta.json")
 
 
-def get(url, retries=5):
-    """HTTP GET with timeout=60, retry + exponential backoff on 429/5xx and network errors."""
+def get(url, retries=3):
+    """HTTP GET with timeout, retry + exponential backoff on 429/5xx and network errors."""
     for attempt in range(retries):
         try:
             r = requests.get(url, timeout=TIMEOUT)
@@ -46,15 +48,23 @@ def get(url, retries=5):
 
 
 def load_ozone():
-    """Download the ARFF file for OpenML dataset 1487; return numeric features X and 0/1 target y."""
-    desc = get(META_URL).json()["data_set_description"]
+    """Return dataset name, numeric features X and 0/1 target y for OpenML dataset 1487.
+    Uses the local cache in data/ when present; otherwise downloads and caches the files."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    if os.path.exists(CACHE_ARFF) and os.path.exists(CACHE_META):
+        print(f"Using cached OpenML files in {CACHE_DIR}/")
+        with open(CACHE_META, encoding="utf-8") as f:
+            desc = json.load(f)
+    else:
+        desc = get(META_URL).json()["data_set_description"]
+        print(f"Downloading '{desc['name']}' (file_id={desc['file_id']}) ...")
+        raw = get(f"https://www.openml.org/data/v1/download/{desc['file_id']}")
+        with open(CACHE_ARFF, "wb") as f:      # ARFF first, metadata last: meta marks a complete cache
+            f.write(raw.content)
+        with open(CACHE_META, "w", encoding="utf-8") as f:
+            json.dump(desc, f)
     target = desc["default_target_attribute"]
-    print(f"Downloading '{desc['name']}' (file_id={desc['file_id']}) ...")
-    raw = get(f"https://www.openml.org/data/v1/download/{desc['file_id']}")
-    path = os.path.join(tempfile.gettempdir(), f"openml_{DATA_ID}.arff")
-    with open(path, "wb") as f:
-        f.write(raw.content)
-    data, _ = arff.loadarff(path)          # '?' entries become NaN for numeric attributes
+    data, _ = arff.loadarff(CACHE_ARFF)    # '?' entries become NaN for numeric attributes
     df = pd.DataFrame(data)
     dec = lambda v: v.decode() if isinstance(v, bytes) else v
     y = np.array([int(dec(v)) for v in df.pop(target)])
@@ -99,7 +109,11 @@ def fit_improved(X_tr, y_tr, seed):
 
 
 def main():
-    name, X, y = load_ozone()
+    try:
+        name, X, y = load_ozone()
+    except RuntimeError as e:
+        sys.exit(f"Could not load dataset: {e}. Re-run once openml.org is reachable; "
+                 f"after one successful run the files in {CACHE_DIR}/ are reused.")
     print(f"Rows={len(y)}, features={X.shape[1]}, positive rate={y.mean():.3f}")
     if len(np.unique(y)) < 2:
         sys.exit("Target has a single class; cannot produce meaningful metrics")
@@ -169,7 +183,9 @@ def main():
                  "motivating paper, and the paper's own model is not used. Only model seeds vary; the "
                  "train/test split is fixed. Test positives are few and the class imbalance is severe, so "
                  "test F1 is noisy; the std over seeds reflects model randomness only, not split variance. "
-                 "The threshold is tuned on training CV data only, never on the test set.",
+                 "The threshold is tuned on training CV data only, never on the test set. "
+                 "Dataset files are cached in data/ after the first successful download; the cache "
+                 "is the same OpenML file (ID 1487), so the data is unchanged.",
     }
     with open("results.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)

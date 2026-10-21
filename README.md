@@ -1,27 +1,17 @@
-# Ozone exceedance flagging: balanced LightGBM vs random forest
+# Improved ozone exposure classifier
 
-Motivation: Automated phytosensing: Ozone exposure classification based on plant electrical signals (2025) argues that plants' electrical responses can be used to classify ozone exposure automatically. Such sensor-based classifiers must flag rare exceedance events reliably, so the choice of classifier and class handling matters. This repository asks a simpler, reproducible question using public data.
+Question: can a class-balanced, CV-tuned LightGBM classifier beat a standard random forest at flagging ozone-exceedance days on the OpenML ozone-level-8hr dataset (ID 1487)?
 
-**Question:** Can a class-balanced, cross-validated-tuned LightGBM classifier beat a standard random forest at flagging ozone-exceedance days?
+Run:
 
-**Dataset:** OpenML "ozone-level-8hr" (UCI Ozone Level Detection), a binary exceedance task built from meteorological and ozone-concentration features. This is a stand-in for sensor-based ozone classification, not the plant electrical signal data from the paper, so `same_as_paper` is false.
+    pip install -r requirements.txt
+    python analysis.py
 
-**Baseline:** a standard random forest with default settings and no class weighting.
+The script writes `results.json` and `figures/f1_comparison.png`.
 
-**Improved model:** class-balanced LightGBM with a cross-validated search over learning rate, number of leaves and L2 regularisation, plus a decision threshold chosen by cross-validation. Both models share the same stratified split, median imputation, standardisation and seeds. The main metric is F1 on the exceedance class; ROC-AUC and false-positive rate are secondary.
+Method: stratified 75/25 split with seed 42; median imputation and standardisation are fit on training data only. The baseline is a default random forest. The improved model is a class-balanced LightGBM with a 5-fold CV grid search (scored by F1) and a decision threshold chosen on out-of-fold training predictions. Results are averaged over model seeds 42-44.
 
-## How to run
-
-```bash
-pip install -r requirements.txt
-python analysis.py
-```
-
-The script downloads the data from OpenML, runs both models, saves `figures/f1_comparison.png`, and finishes in a few minutes on CPU.
-
-## Results
-
-Results are written to `results.json`.
+Data: the OpenML ARFF file and its metadata are downloaded on the first run and cached in `data/`. Later runs reuse the cache and do not need network access.
 
 ## Reference
 
