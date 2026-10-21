@@ -1,7 +1,7 @@
 """Baseline random forest vs class-balanced, CV-tuned LightGBM (with CV-chosen threshold)
-on the Ozone Level Detection (8hr) dataset. Primary source: OpenML ID 1487.
-Fallback source if openml.org is unreachable: UCI ID 172 via ucimlrepo (same dataset).
-Writes results.json and figures/."""
+on the Ozone Level Detection dataset (8-hour peak, OpenML ID 1487 / UCI ID 172).
+Writes results.json and figures/. Falls back to the UCI copy of the same dataset when
+openml.org is unreachable and no local cache exists."""
 import json
 import os
 import sys
@@ -24,15 +24,17 @@ from sklearn.preprocessing import StandardScaler
 
 SEED = 42
 SEEDS = [42, 43, 44]          # model seeds; the data split always uses SEED
-DATA_ID = 1487
-UCI_ID = 172                  # UCI "Ozone Level Detection" (8hr file), same data as OpenML 1487
+DATA_ID = 1487                # OpenML id (primary source)
+UCI_ID = 172                  # UCI id of the same Ozone Level Detection (8hr) data (fallback source)
 META_URL = f"https://www.openml.org/api/v1/json/data/{DATA_ID}"
 SOURCE_URL = f"https://www.openml.org/d/{DATA_ID}"
-UCI_SOURCE_URL = f"https://archive.ics.uci.edu/dataset/{UCI_ID}/ozone+level+detection"
+UCI_SOURCE_URL = f"https://archive.ics.uci.edu/dataset/{UCI_ID}"
 TIMEOUT = 30
-CACHE_DIR = "data"            # local copy of the OpenML files; reused on later runs
+CACHE_DIR = "data"            # local copy of the dataset files; reused on later runs
 CACHE_ARFF = os.path.join(CACHE_DIR, f"openml_{DATA_ID}.arff")
 CACHE_META = os.path.join(CACHE_DIR, f"openml_{DATA_ID}_meta.json")
+CACHE_UCI_X = os.path.join(CACHE_DIR, f"uci_{UCI_ID}_X.csv")
+CACHE_UCI_Y = os.path.join(CACHE_DIR, f"uci_{UCI_ID}_y.csv")
 
 
 def get(url, retries=3):
@@ -51,9 +53,8 @@ def get(url, retries=3):
     raise RuntimeError(f"Giving up on {url} after {retries} attempts")
 
 
-def load_ozone():
-    """Return dataset name, numeric features X and 0/1 target y from OpenML dataset 1487.
-    Uses the local cache in data/ when present; otherwise downloads and caches the files."""
+def load_openml():
+    """Load OpenML dataset 1487 from the local cache, or download and cache it."""
     os.makedirs(CACHE_DIR, exist_ok=True)
     if os.path.exists(CACHE_ARFF) and os.path.exists(CACHE_META):
         print(f"Using cached OpenML files in {CACHE_DIR}/")
@@ -73,24 +74,42 @@ def load_ozone():
     dec = lambda v: v.decode() if isinstance(v, bytes) else v
     y = np.array([int(dec(v)) for v in df.pop(target)])
     X = df.astype(float)
-    return desc["name"], X, y
+    return desc["name"], X, y, SOURCE_URL
 
 
-def load_uci_ozone():
-    """Fallback loader: the same Ozone Level Detection (8hr) data from UCI via ucimlrepo.
-    The Date column is not a feature (as in the OpenML version), so it is dropped."""
-    from ucimlrepo import fetch_ucirepo
-    ds = fetch_ucirepo(id=UCI_ID)
-    feats = ds.data.features.copy()
-    target = ds.data.targets.iloc[:, 0]
-    date_cols = [c for c in feats.columns if "date" in str(c).lower()]
-    feats = feats.drop(columns=date_cols)
-    X = feats.apply(pd.to_numeric, errors="coerce").astype(float)
-    X = X.dropna(axis=1, how="all")
-    y = pd.to_numeric(target, errors="coerce")
-    keep = y.notna().values
-    X, y = X.loc[keep].reset_index(drop=True), y.loc[keep].astype(int).to_numpy()
-    return "Ozone Level Detection (8hr, UCI)", X, y
+def load_uci():
+    """Load the same dataset from the UCI repository (via ucimlrepo), with a local CSV cache."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    if os.path.exists(CACHE_UCI_X) and os.path.exists(CACHE_UCI_Y):
+        print(f"Using cached UCI files in {CACHE_DIR}/")
+        X = pd.read_csv(CACHE_UCI_X)
+        y = pd.read_csv(CACHE_UCI_Y).iloc[:, 0]
+    else:
+        try:
+            from ucimlrepo import fetch_ucirepo
+            ds = fetch_ucirepo(id=UCI_ID)
+        except Exception as e:
+            raise RuntimeError(f"UCI download failed ({e})")
+        X = ds.data.features.copy()
+        y = ds.data.targets.iloc[:, 0].copy()
+        X.to_csv(CACHE_UCI_X, index=False)
+        pd.DataFrame({"target": y}).to_csv(CACHE_UCI_Y, index=False)
+    X = X.apply(pd.to_numeric, errors="coerce").astype(float)
+    y = np.array([int(round(float(v))) for v in y])
+    return "Ozone Level Detection (8hr, UCI id 172)", X, y, UCI_SOURCE_URL
+
+
+def load_ozone():
+    """Return dataset name, numeric features X, 0/1 target y and source URL.
+    Tries OpenML first (cache-aware), then the UCI copy of the same dataset."""
+    try:
+        return load_openml()
+    except RuntimeError as e_oml:
+        print(f"OpenML unavailable ({e_oml}); trying UCI copy of the same dataset")
+    try:
+        return load_uci()
+    except RuntimeError as e_uci:
+        raise RuntimeError(f"OpenML and UCI both unavailable: {e_oml}; {e_uci}")
 
 
 def evaluate(model, X_te, y_te, threshold):
@@ -130,20 +149,12 @@ def fit_improved(X_tr, y_tr, seed):
 
 
 def main():
-    source = "OpenML"
-    source_url = SOURCE_URL
     try:
-        name, X, y = load_ozone()
+        name, X, y, source_url = load_ozone()
     except RuntimeError as e:
-        print(f"OpenML unavailable ({e}); trying the UCI copy of the same dataset via ucimlrepo ...")
-        try:
-            name, X, y = load_uci_ozone()
-            source, source_url = "UCI", UCI_SOURCE_URL
-        except Exception as e2:
-            sys.exit(f"Could not load dataset from OpenML ({e}) or UCI ({e2}). "
-                     f"Re-run once one of the sources is reachable; "
-                     f"after one successful OpenML run the files in {CACHE_DIR}/ are reused.")
-    print(f"Source={source}, Rows={len(y)}, features={X.shape[1]}, positive rate={y.mean():.3f}")
+        sys.exit(f"Could not load dataset: {e}. Re-run once openml.org or archive.ics.uci.edu is reachable; "
+                 f"after one successful run the files in {CACHE_DIR}/ are reused.")
+    print(f"Rows={len(y)}, features={X.shape[1]}, positive rate={y.mean():.3f}")
     if len(np.unique(y)) < 2:
         sys.exit("Target has a single class; cannot produce meaningful metrics")
     X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=SEED)
@@ -191,13 +202,13 @@ def main():
 
     results = {
         "question": "Can a class-balanced, CV-tuned LightGBM classifier beat a standard random forest "
-                    "at flagging ozone-exceedance days on the OpenML/UCI Ozone Level Detection dataset?",
+                    "at flagging ozone-exceedance days on the Ozone Level Detection (8hr) dataset?",
         "method": "Stratified 75/25 split (fixed seed); median imputation and standardisation fit on "
                   "training data; baseline = default random forest; improved = class-balanced LightGBM "
                   "with cross-validated grid search and CV-chosen decision threshold; "
                   "same split and preprocessing for both; model seeds 42-44.",
         "dataset": {
-            "name": name, "source": source, "source_url": source_url, "n_rows": int(len(y)),
+            "name": name, "source_url": source_url, "n_rows": int(len(y)),
             "n_train": int(len(y_tr)), "n_test": int(len(y_te)),
             "same_as_paper": False, "baseline_is_papers_method": False,
         },
@@ -208,13 +219,13 @@ def main():
                     "learning rate, num_leaves and L2 regularisation (scored by F1), plus a decision "
                     "threshold chosen by maximising F1 on out-of-fold training predictions.",
         "metrics": metrics,
-        "notes": f"Stand-in dataset: the ozone 8hr data (loaded from {source}) is not the plant "
-                 "electrical-signal data of the motivating paper, and the paper's own model is not used. "
-                 "Only model seeds vary; the train/test split is fixed. Test positives are few and the "
-                 "class imbalance is severe, so test F1 is noisy; the std over seeds reflects model "
-                 "randomness only, not split variance. The threshold is tuned on training CV data only, "
-                 "never on the test set. If OpenML is unreachable the UCI copy of the same dataset is "
-                 "used; both are the same 8-hour ozone data, with the Date column excluded.",
+        "notes": "Stand-in dataset: the ozone 8-hour peak data is not the plant electrical-signal data of the "
+                 "motivating paper, and the paper's own model is not used. The data is loaded from OpenML "
+                 "(ID 1487) when reachable, otherwise from the UCI repository copy of the same dataset (ID 172) "
+                 "via ucimlrepo; the cached files in data/ are reused on later runs. "
+                 "Only model seeds vary; the train/test split is fixed. Test positives are few and the class "
+                 "imbalance is severe, so test F1 is noisy; the std over seeds reflects model randomness only, "
+                 "not split variance. The threshold is tuned on training CV data only, never on the test set.",
     }
     with open("results.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)

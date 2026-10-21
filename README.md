@@ -1,32 +1,37 @@
-# Ozone level detection: random forest vs class-balanced LightGBM
+# Ozone exceedance: balanced LightGBM vs random forest
 
-Question: can a class-balanced, cross-validation-tuned LightGBM classifier beat a standard
-random forest at flagging ozone-exceedance days?
+## Question
+Can a class-balanced, CV-tuned LightGBM classifier beat a standard random forest at flagging
+ozone-exceedance days on the Ozone Level Detection (8hr) dataset?
+
+## Data
+- Primary source: OpenML dataset 1487 (ozone-level-8hr), https://www.openml.org/d/1487
+- Fallback (used when openml.org is unreachable and no cache exists): the same dataset from the
+  UCI repository, id 172, via `ucimlrepo`.
+- Files are cached in `data/` after the first successful download and reused afterwards.
+
+## Method
+- Stratified 75/25 train/test split, fixed seed 42.
+- Median imputation and standardisation fitted on training data only.
+- Baseline: default random forest (no class weighting), threshold 0.5.
+- Improved: class-balanced LightGBM, 5-fold stratified CV grid search over learning rate,
+  `num_leaves` and `reg_lambda` (scored by F1), with a decision threshold chosen by maximising F1
+  on out-of-fold training predictions.
+- Model seeds 42, 43, 44; the test set is used only for the final evaluation.
+- Main metric: F1 on the exceedance class (higher is better). ROC-AUC and false-positive rate are
+  reported as secondary metrics.
 
 ## Running
-
 ```
 pip install -r requirements.txt
 python analysis.py
 ```
+Outputs: `results.json` and `figures/f1_comparison.png`.
 
-The script first tries OpenML (ID 1487). If openml.org is unreachable it falls back to the
-UCI copy of the same 8-hour ozone dataset (ID 172) through `ucimlrepo`. Once OpenML has been
-downloaded successfully, the files in `data/` are reused on later runs.
-
-## Outputs
-
-- `results.json`: metrics for the baseline and improved models (mean over model seeds 42-44),
-  including the data source actually used.
-- `figures/f1_comparison.png`: bar chart of test F1 with std error bars.
-
-## Method
-
-- Fixed stratified 75/25 train/test split (seed 42).
-- Baseline: default random forest, no class weighting, threshold 0.5.
-- Improved: class-balanced LightGBM, 5-fold CV grid search on the training set (F1), with a
-  decision threshold chosen on out-of-fold training predictions.
-- The test set is used only for the final evaluation.
+## Notes
+This is a stand-in dataset, not the motivating paper's data, and the paper's model is not used.
+Test positives are few, so test F1 is noisy. The reported standard deviation covers model seeds
+only, not split variance.
 
 ## Reference
 
